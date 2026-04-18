@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Warnsdorff's Algorithm: Knight's Tour Visualizer</title>
+    <style>
+        * {
+            user-select: none;
+        }
+        body {
+            background: linear-gradient(145deg, #1e3c2c 0%, #0e2a1c 100%);
+            font-family: 'Segoe UI', 'Roboto', 'Courier New', monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 20px;
+        }
+        .tour-container {
+            background: #2b1e0f;
+            padding: 20px 25px 25px 25px;
+            border-radius: 64px 64px 48px 48px;
+            box-shadow: 0 25px 40px rgba(0,0,0,0.5), inset 0 1px 2px rgba(255,255,255,0.1);
+        }
+        .board-wrapper {
+            background: #d9b382;
+            padding: 20px;
+            border-radius: 28px;
+            box-shadow: inset 0 0 0 2px #f9e0a0, 0 10px 20px rgba(0,0,0,0.3);
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 16px;
+            box-shadow: 0 8px 18px rgba(0,0,0,0.4);
+            cursor: pointer;
+            background-color: #f0d9b5;
+        }
+        .info-panel {
+            margin-top: 24px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            background: #2e241aee;
+            backdrop-filter: blur(6px);
+            padding: 12px 24px;
+            border-radius: 60px;
+            color: #ffefcf;
+            text-shadow: 0 1px 2px black;
+        }
+        .status {
+            font-weight: bold;
+            background: #00000066;
+            padding: 8px 20px;
+            border-radius: 32px;
+            font-size: 1.2rem;
+            letter-spacing: 1px;
+            font-family: monospace;
+        }
+        button {
+            background: #f4c542;
+            border: none;
+            font-weight: bold;
+            font-size: 1rem;
+            padding: 8px 22px;
+            border-radius: 40px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: 0.1s linear;
+            box-shadow: 0 3px 0 #8b5a2b;
+            color: #2c1a0c;
+        }
+        button:active {
+            transform: translateY(2px);
+            box-shadow: 0 1px 0 #8b5a2b;
+        }
+        .controls {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .move-counter {
+            background: #000000aa;
+            padding: 5px 14px;
+            border-radius: 28px;
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+            font-size: 1.2rem;
+        }
+        .legend {
+            font-size: 0.75rem;
+            display: flex;
+            gap: 16px;
+            align-items: center;
+            background: #3f2e1c;
+            padding: 5px 16px;
+            border-radius: 32px;
+        }
+        .legend span {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .knight-icon {
+            font-size: 1.1rem;
+            filter: drop-shadow(0 1px 1px black);
+        }
+        h3 {
+            margin: 0;
+            font-size: 1rem;
+            font-weight: normal;
+        }
+        @media (max-width: 550px) {
+            .info-panel { flex-direction: column; align-items: stretch; border-radius: 28px; }
+            .controls { justify-content: center; }
+            .status { text-align: center; }
+        }
+        footer {
+            font-size: 0.7rem;
+            text-align: center;
+            margin-top: 12px;
+            opacity: 0.8;
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="tour-container">
+        <div class="board-wrapper">
+            <canvas id="knightCanvas" width="480" height="480"></canvas>
+        </div>
+        <div class="info-panel">
+            <div class="status" id="tourStatus">⚔️ Warnsdorff's Rule</div>
+            <div class="move-counter">📌 Move <span id="moveCount">0</span> / <span id="totalSquares">64</span></div>
+            <div class="controls">
+                <button id="startBtn">🐎 Start Tour</button>
+                <button id="resetBtn">⟳ Reset</button>
+                <button id="stepBtn">➡️ Step</button>
+            </div>
+            <div class="legend">
+                <span>🎯 <span class="knight-icon">♞</span> Knight</span>
+                <span>🔴 Red = current</span>
+                <span>🔵 Blue trail</span>
+            </div>
+        </div>
+        <footer>Warnsdorff's heuristic: always move to the square with the fewest onward moves (minimum degree).</footer>
+    </div>
+</div>
+
+<script>
+    (function(){
+        // ---------- CONFIGURATION ----------
+        const BOARD_SIZE = 8;        // 8x8 standard chessboard
+        const CELL_SIZE = 480 / BOARD_SIZE; // 60px per cell
+        
+        const canvas = document.getElementById('knightCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Knight move offsets
+        const KNIGHT_MOVES = [
+            [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+            [1, -2], [1, 2], [2, -1], [2, 1]
+        ];
+        
+        // Tour state
+        let board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(-1)); // -1 = unvisited, else move order index (0..63)
+        let currentRow = -1, currentCol = -1;
+        let moveNumber = 0;          // 0-based count, when moveNumber = 64 -> completed
+        let tourActive = false;       // is tour running automatically?
+        let tourInterval = null;
+        let tourCompletedFlag = false;
+        
+        // DOM elements
+        const moveCountSpan = document.getElementById('moveCount');
+        const totalSquaresSpan = document.getElementById('totalSquares');
+        const tourStatusDiv = document.getElementById('tourStatus');
+        const startBtn = document.getElementById('startBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const stepBtn = document.getElementById('stepBtn');
+        
+        totalSquaresSpan.innerText = BOARD_SIZE * BOARD_SIZE;
+        
+        // ---------- UTILITIES ----------
+        function isValid(row, col) {
+            return row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE;
+        }
+        
+        // count unvisited neighbors from a given square (used in Warnsdorff)
+        function countOnwardMoves(row, col) {
+            let count = 0;
+            for (const [dr, dc] of KNIGHT_MOVES) {
+                const nr = row + dr;
+                const nc = col + dc;
+                if (isValid(nr, nc) && board[nr][nc] === -1) {
+                    count++;
+                }
+            }
+            return count;
+        }
+        
+        // Warnsdorff: get next move (minimum onward moves) from current position
+        // returns { row, col } or null if no moves available (but tour should be complete)
+        function getNextWarnsdorffMove(row, col) {
+            let candidates = [];
+            for (const [dr, dc] of KNIGHT_MOVES) {
+                const nr = row + dr;
+                const nc = col + dc;
+                if (isValid(nr, nc) && board[nr][nc] === -1) {
+                    const degree = countOnwardMoves(nr, nc);
+                    candidates.push({ row: nr, col: nc, degree });
+                }
+            }
+            if (candidates.length === 0) return null;
+            // sort by degree ascending (Warnsdorff's rule: pick fewest onward moves)
+            candidates.sort((a, b) => a.degree - b.degree);
+            // In case of tie, we can pick any; algorithm remains valid. Choose first (smallest degree)
+            return { row: candidates[0].row, col: candidates[0].col };
+        }
+        
+        // Attempt to make the next move using Warnsdorff's heuristic
+        // returns true if a move was made, false if stuck (should only happen if board full)
+        function makeNextMove() {
+            if (tourCompletedFlag) return false;
+            if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                tourCompletedFlag = true;
+                if (tourInterval) clearInterval(tourInterval);
+                tourActive = false;
+                tourStatusDiv.innerText = "✅ Tour Complete! ✅";
+                return false;
+            }
+            if (currentRow === -1 || currentCol === -1) return false;
+            
+            const next = getNextWarnsdorffMove(currentRow, currentCol);
+            if (!next) {
+                // No available moves but board not full -> dead end (should rarely happen with Warnsdorff on 8x8)
+                if (moveNumber < BOARD_SIZE * BOARD_SIZE) {
+                    tourStatusDiv.innerText = "⚠️ Dead end! (Warnsdorff stuck) Reset";
+                    if (tourInterval) clearInterval(tourInterval);
+                    tourActive = false;
+                } else {
+                    tourCompletedFlag = true;
+                    tourStatusDiv.innerText = "🎉 Tour Finished! 🎉";
+                    if (tourInterval) clearInterval(tourInterval);
+                    tourActive = false;
+                }
+                return false;
+            }
+            
+            // perform move
+            currentRow = next.row;
+            currentCol = next.col;
+            moveNumber++;
+            board[currentRow][currentCol] = moveNumber;   // store move order (1-indexed visually)
+            updateUI();
+            drawBoard();
+            
+            // check if completed after move
+            if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                tourCompletedFlag = true;
+                if (tourInterval) clearInterval(tourInterval);
+                tourActive = false;
+                tourStatusDiv.innerText = "✨ Perfect Knight's Tour! ✨";
+                return true;
+            }
+            return true;
+        }
+        
+        // ---------- DRAWING (beautiful chessboard + knight + trail) ----------
+        function drawBoard() {
+            for (let i = 0; i < BOARD_SIZE; i++) {
+                for (let j = 0; j < BOARD_SIZE; j++) {
+                    const x = j * CELL_SIZE;
+                    const y = i * CELL_SIZE;
+                    // classic light/dark squares
+                    const isLight = (i + j) % 2 === 0;
+                    ctx.fillStyle = isLight ? '#f0d9b5' : '#b58863';
+                    ctx.fillRect(x, y, CELL_SIZE, CELL_SIZE);
+                    
+                    // draw border subtle
+                    ctx.strokeStyle = '#bbaa77';
+                    ctx.lineWidth = 0.5;
+                    ctx.strokeRect(x, y, CELL_SIZE, CELL_SIZE);
+                    
+                    // draw move number if visited (small text)
+                    const visitOrder = board[i][j];
+                    if (visitOrder !== -1 && !(currentRow === i && currentCol === j)) {
+                        // trail numbers in blueish or dark style
+                        ctx.font = `bold ${Math.floor(CELL_SIZE * 0.28)}px "Segoe UI", monospace`;
+                        ctx.fillStyle = (i + j) % 2 === 0 ? '#4a2c1a' : '#f7e9c3';
+                        ctx.shadowBlur = 0;
+                        ctx.fillText(visitOrder, x + CELL_SIZE * 0.25, y + CELL_SIZE * 0.68);
+                        
+                        // small circle for visited squares (trail)
+                        ctx.beginPath();
+                        ctx.arc(x + CELL_SIZE/2, y + CELL_SIZE/2, CELL_SIZE * 0.18, 0, 2*Math.PI);
+                        ctx.fillStyle = '#3a6ea5cc';
+                        ctx.fill();
+                        ctx.fillStyle = '#ffffff';
+                        ctx.font = `bold ${Math.floor(CELL_SIZE * 0.24)}px monospace`;
+                        ctx.fillText(visitOrder, x + CELL_SIZE/2 - 6, y + CELL_SIZE/2 + 5);
+                    }
+                }
+            }
+            
+            // Draw knight on current square (if active)
+            if (currentRow !== -1 && currentCol !== -1) {
+                const x = currentCol * CELL_SIZE;
+                const y = currentRow * CELL_SIZE;
+                // glowing aura
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = "#ffcc66";
+                // knight background circle
+                ctx.beginPath();
+                ctx.arc(x + CELL_SIZE/2, y + CELL_SIZE/2, CELL_SIZE * 0.35, 0, 2*Math.PI);
+                ctx.fillStyle = "#ffaa33cc";
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                // knight symbol (unicode style)
+                ctx.font = `${Math.floor(CELL_SIZE * 0.65)}px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif`;
+                ctx.fillStyle = '#2c1a0c';
+                ctx.fillText("♞", x + CELL_SIZE * 0.25, y + CELL_SIZE * 0.78);
+                // highlight current cell border
+                ctx.strokeStyle = "#ffb347";
+                ctx.lineWidth = 4;
+                ctx.strokeRect(x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4);
+            }
+            
+            // if tour completed show golden star on board
+            if (tourCompletedFlag && moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                ctx.font = "bold 28px monospace";
+                ctx.fillStyle = "#ffd966ee";
+                ctx.shadowBlur = 0;
+                ctx.fillText("★", 10, 45);
+            }
+        }
+        
+        function updateUI() {
+            moveCountSpan.innerText = moveNumber;
+            if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                tourStatusDiv.innerText = "🏆 TOUR FINISHED! 🏆";
+            } else if (tourActive) {
+                tourStatusDiv.innerText = "🐎 Warnsdorff running...";
+            } else if (!tourActive && currentRow !== -1 && moveNumber < BOARD_SIZE * BOARD_SIZE && moveNumber > 0) {
+                tourStatusDiv.innerText = "⏸ Paused | Step to continue";
+            } else if (currentRow === -1) {
+                tourStatusDiv.innerText = "⚔️ Click 'Start Tour' or 'Step'";
+            }
+        }
+        
+        // ---------- RESET FULL STATE ----------
+        function resetTour(resetAutoFlag = true) {
+            if (tourInterval) {
+                clearInterval(tourInterval);
+                tourInterval = null;
+            }
+            tourActive = false;
+            tourCompletedFlag = false;
+            // reset board to -1
+            board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(-1));
+            // default starting position: (0,0) or a classic corner (0,0) works well with Warnsdorff
+            currentRow = 0;
+            currentCol = 0;
+            moveNumber = 1;       // first move placed at start square (move 1)
+            board[currentRow][currentCol] = 1;   // mark as visited with order 1
+            tourCompletedFlag = false;
+            updateUI();
+            drawBoard();
+            if(resetAutoFlag) tourStatusDiv.innerText = "♞ Reset. Start from corner (0,0)";
+        }
+        
+        // step by step (manual mode)
+        function stepMove() {
+            if (tourCompletedFlag) {
+                tourStatusDiv.innerText = "Tour already finished. Press Reset.";
+                return false;
+            }
+            if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                tourCompletedFlag = true;
+                tourStatusDiv.innerText = "Complete! Reset for new tour.";
+                drawBoard();
+                return false;
+            }
+            if (currentRow === -1) {
+                resetTour(false);
+            }
+            // if any automatic interval running, stop it when step is pressed
+            if (tourInterval) {
+                clearInterval(tourInterval);
+                tourInterval = null;
+                tourActive = false;
+            }
+            const moved = makeNextMove();
+            drawBoard();
+            if (!moved && moveNumber !== BOARD_SIZE * BOARD_SIZE) {
+                tourStatusDiv.innerText = "⚠️ No moves left (premature dead end). Reset.";
+                if (tourInterval) clearInterval(tourInterval);
+                tourActive = false;
+            } else if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                tourStatusDiv.innerText = "🎉 Knight's Tour Completed! 🎉";
+                if (tourInterval) clearInterval(tourInterval);
+                tourActive = false;
+            }
+            return moved;
+        }
+        
+        // automatic tour execution with Warnsdorff step-by-step
+        function startAutoTour() {
+            if (tourCompletedFlag) {
+                resetTour(true);
+            }
+            if (tourActive) {
+                // already running, do nothing
+                return;
+            }
+            if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                resetTour(true);
+            }
+            // if board empty or start not set properly? reset ensures start
+            if (currentRow === -1 || moveNumber === 0) {
+                resetTour(false);
+            }
+            // clear any existing interval
+            if (tourInterval) clearInterval(tourInterval);
+            tourActive = true;
+            tourInterval = setInterval(() => {
+                if (!tourActive) {
+                    if (tourInterval) clearInterval(tourInterval);
+                    return;
+                }
+                if (tourCompletedFlag || moveNumber >= BOARD_SIZE * BOARD_SIZE) {
+                    // finished
+                    if (tourInterval) clearInterval(tourInterval);
+                    tourActive = false;
+                    tourStatusDiv.innerText = "🏁 Tour finished! 🏁";
+                    drawBoard();
+                    return;
+                }
+                const success = makeNextMove();
+                drawBoard();
+                if (!success && moveNumber < BOARD_SIZE * BOARD_SIZE) {
+                    // dead end
+                    if (tourInterval) clearInterval(tourInterval);
+                    tourActive = false;
+                    tourStatusDiv.innerText = "❌ Warnsdorff dead end (rare on 8x8). Reset.";
+                } else if (moveNumber === BOARD_SIZE * BOARD_SIZE) {
+                    if (tourInterval) clearInterval(tourInterval);
+                    tourActive = false;
+                    tourStatusDiv.innerText = "✨ TOUR COMPLETE ✨";
+                }
+            }, 280); // smooth animation
+        }
+        
+        // additional demo: guarantee that Warnsdorff works for 8x8 from (0,0) mostly, but we also offer ability to change starting square? 
+        // for simplicity, reset always starts at (0,0) but we also allow clicking on board to set new start (only if not started/reset state)
+        function handleCanvasClick(e) {
+            if (tourActive) return;   // don't allow while auto-moving
+            if (moveNumber > 1 && moveNumber < BOARD_SIZE * BOARD_SIZE && !tourCompletedFlag) {
+                // non-empty ongoing tour, prevent changing start to avoid breaking sequence
+                tourStatusDiv.innerText = "Reset first before choosing new start.";
+                return;
+            }
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const mouseX = (e.clientX - rect.left) * scaleX;
+            const mouseY = (e.clientY - rect.top) * scaleY;
+            const col = Math.floor(mouseX / CELL_SIZE);
+            const row = Math.floor(mouseY / CELL_SIZE);
+            if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE) {
+                // reset any ongoing interval
+                if (tourInterval) {
+                    clearInterval(tourInterval);
+                    tourInterval = null;
+                }
+                tourActive = false;
+                tourCompletedFlag = false;
+                // reset board fully
+                board = Array(BOARD_SIZE).fill().map(() => Array(BOARD_SIZE).fill(-1));
+                currentRow = row;
+                currentCol = col;
+                moveNumber = 1;
+                board[currentRow][currentCol] = 1;
+                tourCompletedFlag = false;
+                updateUI();
+                drawBoard();
+                tourStatusDiv.innerText = `🐎 New start at (${row},${col}) | Warnsdorff ready`;
+            }
+        }
+        
+        // attach events and initialization
+        function init() {
+            resetTour(false);   // initial board with (0,0) start
+            drawBoard();
+            canvas.addEventListener('click', handleCanvasClick);
+            startBtn.addEventListener('click', startAutoTour);
+            resetBtn.addEventListener('click', () => {
+                if (tourInterval) {
+                    clearInterval(tourInterval);
+                    tourInterval = null;
+                }
+                tourActive = false;
+                resetTour(true);
+                drawBoard();
+            });
+            stepBtn.addEventListener('click', () => {
+                if (tourActive) {
+                    if (tourInterval) clearInterval(tourInterval);
+                    tourActive = false;
+                }
+                stepMove();
+                drawBoard();
+            });
+        }
+        
+        init();
+    })();
+</script>
+</body>
+</html>
